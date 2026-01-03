@@ -1,0 +1,62 @@
+name: Build and Deploy Frontend to EC2
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+env:
+  REGISTRY: docker.io
+  IMAGE_NAME: kunal2803/resume-revive-frontend
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: |
+          VITE_API_BASE_URL=${{ secrets.VITE_API_BASE_URL || 'http://localhost:3000/api' }} npm run build
+
+      - name: Deploy to EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_PORT || 22 }}
+          source: "dist/*"
+          target: "~/resume-revive-frontend/dist-temp"
+
+      - name: Deploy files to Nginx and reload
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: ${{ secrets.EC2_PORT || 22 }}
+          script: |
+            # Copy files to Nginx directory
+            sudo mkdir -p /var/www/resume-revive
+            sudo cp -r ~/resume-revive-frontend/dist-temp/* /var/www/resume-revive/
+            sudo chown -R www-data:www-data /var/www/resume-revive
+            
+            # Clean up
+            rm -rf ~/resume-revive-frontend/dist-temp
+            
+            # Reload Nginx
+            sudo nginx -t && sudo systemctl reload nginx || echo "Nginx reload skipped (check config manually)"
